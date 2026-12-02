@@ -59,6 +59,7 @@ api/
   tests/                    Tests automatisés de l'API
   README.md                 Configuration et exploitation détaillées de l'API
 tracking/                   Documentation et outils de tracking / reproductibilité
+docs/article_benchmark.md   Article de blog illustré sur le benchmark et le MLOps
 data/README.md              Source et installation des données Sentiment140
 scripts/                    Synchronisation et suivi des notebooks Kaggle
 .github/workflows/           Tests et déploiement de l'API
@@ -147,4 +148,4 @@ Si `APPLICATIONINSIGHTS_CONNECTION_STRING` est configurée, chaque feedback avec
 
 ## Préparation de la remise
 
-Le dépôt contient les notebooks, l'API et les tests. La présentation de soutenance et ses preuves doivent accompagner la remise. Avant celle-ci, vérifier notamment l'API du modèle avancé sur le cloud, préparer une interface de test **locale** distincte de l'API, documenter les preuves GitHub Actions et Application Insights, et rédiger l'article demandé. La liste détaillée est disponible dans [docs/livrables.md](docs/livrables.md). Les ressources Azure ont un coût potentiel : vérifier le plan et les ressources actives après la démonstration.
+Le dépôt contient les notebooks, l'API, les tests et un [article de blog sur le benchmark](docs/article_benchmark.md). La présentation de soutenance et ses preuves doivent accompagner la remise. Avant celle-ci, vérifier notamment l'API du modèle avancé sur le cloud, préparer une interface de test **locale** distincte de l'API et documenter les preuves GitHub Actions et Application Insights. La liste détaillée est disponible dans [docs/livrables.md](docs/livrables.md). Les ressources Azure ont un coût potentiel : vérifier le plan et les ressources actives après la démonstration.
