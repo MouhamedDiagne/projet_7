@@ -1,16 +1,26 @@
-env/
-data/*
-!data/README.md
-kaggle/
-scripts/*
-!scripts/kaggle_pull_outputs.ps1
-!scripts/kaggle_status.ps1
-!scripts/sync_modelisation_to_kaggle.ps1
-.env
-mlruns/
-./tests/
+# Environnements Python et fichiers temporaires
+/env/
+/.venv/
+/venv/
 __pycache__/
-api/data/*.sqlite3
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
 
-instructions/
-./tracking/
+# Configuration locale et secrets ; le modèle documenté reste versionné
+.env
+.env.*
+!.env.example
+
+# Données et artefacts générés localement
+/data/*
+!/data/README.md
+/kaggle/
+/mlruns/
+/mlflow.db
+/api/data/*.sqlite3
+/api/data/*.sqlite3-*
+/oc-project-7.zip
+
+# Captures et documents personnels des consignes
+/instructions/

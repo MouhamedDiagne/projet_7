@@ -1,166 +1,150 @@
-Ce document est une feuille de routes ainsi qu'un journal de bord dans la réalisation du projet 7 sur l'analyse de sentiment du parcours AI Engineer d'OpenClassrooms.
+# Analyse de sentiments : prototype Air Paradis
 
+Ce projet compare plusieurs approches de classification de tweets en anglais, puis expose une prédiction par API. L'objectif métier est d'aider Air Paradis à repérer les messages négatifs susceptibles de nécessiter une réponse rapide. Le prototype classe le sentiment d'un tweet ; il ne prédit pas, à lui seul, si un bad buzz aura lieu.
 
+Le travail couvre l'exploration des données, l'entraînement et le suivi MLflow, une API FastAPI, son déploiement sur Azure App Service et le suivi des avis utilisateurs avec Application Insights.
 
+## Vue d'ensemble
 
+```text
+Sentiment140 → préparation / train-validation-test → benchmark sur Kaggle ou en local
+                                                            ↓
+                                      MLflow local ou Databricks : runs et modèles
+                                                            ↓
+Utilisateur → API FastAPI → sentiment + score ; feedback → SQLite
+                                                └─ avis incorrect → Application Insights → alerte
+GitHub Actions → tests API → déploiement Azure App Service
+```
 
-##### **Description du Projet :**
+Quatre familles sont comparées :
 
+| Famille | Représentation et classifieur | Rôle |
+| --- | --- | --- |
+| TF-IDF + régression logistique | Mots et expressions pondérés, classifieur linéaire | Référence classique et mode API `light` |
+| GloVe + LSTM | Vecteurs GloVe Twitter préentraînés, réseau récurrent | Modèle neuronal avancé |
+| Word2Vec + GRU | Vecteurs appris sur les seuls tweets d'entraînement, réseau récurrent | Deuxième approche par embeddings |
+| DistilBERT + tête dense | Encodeur préentraîné gelé et tête entraînable | Comparaison Transformer et mode API `advanced` |
 
+L'API déployée utilise la version `light`. Le code permet aussi de charger la version `advanced`, mais son déploiement et sa démonstration sur Azure restent à valider. Les modèles et données ne sont pas inclus dans le dépôt.
 
-Vous êtes ingénieur IA chez Marketing Intelligence Center. Votre boîte est missionnée pour créer un produit permettant d'anticiper les bad buzz sur Internet.
+## Données et protocole
 
+Le corpus [Sentiment140](http://help.sentiment140.com/home) contient 1,6 million de tweets dont les labels ont été obtenus par supervision distante. Le benchmark lit le CSV d'entraînement en `cp1252`, remappe `0` en négatif et `4` en positif, puis prélève 125 000 tweets équilibrés. Pour la provenance et le téléchargement, voir [data/README.md](data/README.md).
 
+Le même découpage stratifié est utilisé pour les quatre familles : **75 000** tweets pour l'entraînement, **25 000** pour la validation et **25 000** pour le test. La graine par défaut est `PROJECT_SEED=42`. Le texte est préparé selon des profils configurables adaptés à chaque modèle.
 
-##### **Objectif :**
+Pour chaque famille : baseline, recherche Optuna, sélection sur validation, nouvel entraînement de la configuration retenue, réglage du seuil sur validation, puis évaluation sur le jeu de test. La sélection exige une accuracy de validation d'au moins 60 %, puis privilégie le F3 de la classe négative. Les départages utilisent le nombre de tweets négatifs manqués et l'accuracy. Le F3 accorde plus de poids au rappel qu'à la précision.
 
+### Résultats observés
 
+Les mesures suivantes proviennent des runs parents enregistrés dans l'expérience MLflow `sentiment140-benchmark-v1`. Elles concernent le même jeu de test de 25 000 tweets et les seuils choisis sur validation :
 
-Concevoir un prototype d'application employant l'IA pour prédire le sentiment associé à un tweet.
+| Modèle | F3 négatif | Rappel négatif | Précision négative | Tweets négatifs manqués / 1 000 | Accuracy |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| TF-IDF + régression logistique | 0,922 | 98,1 % | 60,0 % | 19,3 | 66,4 % |
+| GloVe + LSTM | 0,921 | 98,7 % | 57,6 % | 13,4 | 63,1 % |
+| Word2Vec + GRU | 0,922 | 98,2 % | 59,5 % | 18,2 | 65,7 % |
+| DistilBERT gelé + tête dense | 0,923 | 99,1 % | 57,2 % | 9,0 | 62,5 % |
 
+DistilBERT manque moins de tweets négatifs sur ce test, mais sa précision négative plus faible entraîne davantage de tweets positifs à examiner. Ces résultats portent sur des tweets historiques étiquetés automatiquement, pas sur des données clients Air Paradis. Les seeds facilitent la reproduction sans garantir une identité numérique parfaite entre matériels et versions de bibliothèques.
 
+## Organisation du dépôt
 
-##### **Données :**
+```text
+notebooks/
+  eda.ipynb                 Exploration et analyse des données
+  modelisation.ipynb        Préparation, protocole et quatre benchmarks
+api/
+  app/                      API, chargement des modèles, SQLite et télémétrie
+  tests/                    Tests automatisés de l'API
+  README.md                 Configuration et exploitation détaillées de l'API
+tracking/                   Documentation et outils de tracking / reproductibilité
+data/README.md              Source et installation des données Sentiment140
+scripts/                    Synchronisation et suivi des notebooks Kaggle
+.github/workflows/           Tests et déploiement de l'API
+.env.example                Paramètres d'environnement sans secrets
+requirements-*.txt          Dépendances selon l'environnement
+```
 
-&#x20;
+## Démarrage local et tracking MLflow
 
-Jeu de données Open Source : tweets, informations sur les tweets, label binaire (sentiment exprimé: positif vs négatif).
+Prérequis : Python 3.12, Git, une connexion Internet pour les dépendances et suffisamment de ressources pour les modèles neuronaux. La reproduction complète du benchmark peut demander plusieurs heures et un GPU est recommandé.
 
+Dans PowerShell, à la racine du dépôt :
 
+```powershell
+py -3.12 -m venv env
+.\env\Scripts\python.exe -m pip install --upgrade pip
+.\env\Scripts\python.exe -m pip install -r requirements-local.txt
+```
 
-##### **Plan d'Action :**
+Créer `.env` à partir de `.env.example` s'il n'existe pas déjà, puis conserver `MLFLOW_TRACKING_MODE=local` pour un suivi sans compte Databricks. `PROJECT_SEED=42` est la valeur par défaut. Les runs et artefacts sont créés dans `mlruns/`, ignoré par Git.
 
+Vérifier le tracking local avant le benchmark :
 
+```powershell
+.\env\Scripts\python.exe tracking\smoke_test.py
+.\env\Scripts\python.exe -m mlflow ui --backend-store-uri sqlite:///mlruns/mlflow.db
+```
 
-* Exploration et Analyse des données (notebook).
-* Modélisation et Benchmarking (notebook).
-* Exposer une API de prédiction du sentiment à partir d'un tweet.
-* Deployer le cet API sur le Cloud (GCP).
-* Mettre en place des alertes lorsqu'un seuil critique de mauvaises prédictions est atteint.
-* Mettre en place une interface locale (streamlit) pour faire appel à l'api
-* Préparer une présentation du prototype ainsi que du processus de conception et de déploiement pour un public non-technique.
+Ouvrir l'adresse affichée par MLflow, généralement `http://127.0.0.1:5000`. Le smoke test crée un run de contrôle, pas un modèle entraîné. Le suivi local, les paramètres distants et le smoke test Kaggle sont décrits dans [tracking/02_socle_de_tracking.md](tracking/02_socle_de_tracking.md).
 
+### Lancer les notebooks
 
+1. Télécharger le CSV Sentiment140 dans `data/sentiment140/` en suivant [data/README.md](data/README.md).
+2. Installer Jupyter dans l'environnement si nécessaire : `.\env\Scripts\python.exe -m pip install jupyterlab ipykernel`.
+3. Depuis la racine du dépôt, définir des chemins absolus pour les runs et le fichier GloVe, puis lancer Jupyter :
 
-##### **Exploration et Analyse de Données** :
+   ```powershell
+   $env:MLFLOW_LOCAL_DIR = Join-Path (Get-Location) 'mlruns'
+   $env:GLOVE_EMBEDDING_PATH = Join-Path (Get-Location) 'data\glove.twitter.27B.50d.txt'
+   .\env\Scripts\python.exe -m jupyter lab
+   ```
 
+   Adapter le second chemin si le fichier GloVe se trouve ailleurs. Ces variables sont héritées par le noyau Jupyter et restent valables même si son répertoire de travail est `notebooks/`.
+4. Sélectionner le noyau de l'environnement et ouvrir `notebooks/modelisation.ipynb`. DistilBERT télécharge `distilbert-base-uncased` depuis Hugging Face lors de la première utilisation.
+5. Exécuter les cellules dans l'ordre. TF-IDF est exécuté directement ; les autres familles sont contrôlées par les variables `RUN_GLOVE_LSTM_BENCHMARK`, `RUN_WORD2VEC_GRU_BENCHMARK` et `RUN_DISTILBERT_FROZEN_CLASSIFIER_BENCHMARK`. Elles sont activées dans la configuration actuelle : les passer à `False` pour ignorer temporairement une famille.
 
+L'analyse exploratoire se trouve dans `notebooks/eda.ipynb`. Voir les documents `tracking/04_*` à `tracking/08_*` pour les spécificités et les artefacts de chaque famille.
 
-* Données : initialement contenues dans fichier csv.
-* Import : on utilise Pandas pour importer le dataset. On prend en compte le choix de l'algorithme d'encodage des données.
+### Exécuter sur Kaggle avec Databricks
 
-  * "UTF-8" is not valid for reading the file unless we specify "ignore" or "replace" for the "errors" parameter.
-  * "latin-1" est supporté mais cependant il transforme certains caractères en caractères de contrôle C1.
-  * une autre méthode d'encodage utilisable est "cp1252" qui ne génère pas de caractères de contrôle.
-  * on note cependant que le fichier csv semble ne pas avoir un encodage unique. On note la présence de caractères de remplacement "" en lisant le fichier. Ces caractères semblent eux encodés en "utf-8", alors que la lecture du fichier ne peut se faire en "utf-8". En utilisant "latin-1" ou "cp1252", ce caractère devient "ï¿½". Cette information mérite d'être prise en compte lors de l'analyse de données.
-  * On décide d'utiliser l'encodage "cp1252" pour construire le Dataset que nous allons utiliser dans le reste de notre projet car il offre plus de stabilité et moins cas spéciaux à prendre en compte par rapport aux autres méthodes.
-* Stratégie de Sampling \& Signification des Labels
+Le notebook de modélisation embarque ses utilitaires pour fonctionner après publication sur Kaggle. Il faut activer Internet, attacher Sentiment140 et le dataset contenant `glove.twitter.27B.50d.txt`, et autoriser pour le notebook les secrets Kaggle `DATABRICKS_HOST`, `DATABRICKS_TOKEN` et `MLFLOW_EXPERIMENT_ID`. Le fichier `.env` local n'est pas transmis au notebook distant.
 
-  * Les données brutes contiennent 1.6 millions de lignes labelisées par la colonne target qui prend les valeurs 0 et 4.
-  * Pour s'accommoder des moyens à disposition et anticiper sur les solutions de Hardware (local CPU ou cloud GPU) pour l'entrainement des modèles, on se limite à un échantillon limité mais significatif de 100.000 lignes avec des classes de labels équilibrées issues du dataset original.
-  * On effectue également un remapping des labels (4 --> 1) pour mieux s'adapter à la modélisation binaire qui viendra dans la suite.
-* Analyse Textuelle des Tweets : Longueur des tweets
+Le script `scripts/sync_modelisation_to_kaggle.ps1` publie le notebook à partir de `kaggle/modelisation/kernel-metadata.json`. Ce fichier, propre au compte et ignoré par Git, doit d'abord être créé avec les identifiants du notebook et des datasets ; le CLI Kaggle doit être configuré. Exemple depuis la racine :
 
-  * une analyse de la longueur des tweets est pertinente car elle nous permet de mieux comprendre notre dataset.
-  * on mesure : le nombre de caractères total des tweets, le nombre de mots (groupes de caractères séparés par un vide) par tweet, la taille moyenne des mots utilisés pour chaque tweet.
-  * l'étude du nombre de mots par tweet peut nous permettre d'estimer la valeur optimale à prendre en compte pour le choix du paramètre "maxlen" (taille maximale) souvent nécessaire pour beaucoup d'algorithmes de NLP.
-  * la taille moyenne des mots utilisés observée nous permet de poser la question des elongations, des liens et artifacts souvent utilisés dans les réseaux sociaux.
-* Analyse des Artifacts Twitter (liens, mentions, elongations de mots, ponctuation, etc)
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\sync_modelisation_to_kaggle.ps1
+```
 
-  * cette étape nous permet de voir quels types d'artifacts apparaissent fréquemment dans notre corpus : mentions, elongations, ponctuations spéciales ("?", "!").
-  * cette analyse nous permet aussi de voir si la présence de ces artifacts peut avoir une influence sur le sentiment associé à un tweet.
-  * grâce à cela, on peut décider si un type d'artifact peut être supprimé ou si on doit essayer de normaliser ou remplacer par un placeholder.
-  * on constate que certains artifacts (urls, mentions, elongations, ponctuations-"!") apparaissent plus ou moins fréquemment selon le groupe de tweets (positif/négatif) que l'on observe. Une information que l'on prendra définitivement en compte lors du pre processing en amont des étapes de mise en embedding et de classification.
-* Analyse Lexicale
+Voir [tracking/02_socle_de_tracking.md](tracking/02_socle_de_tracking.md) et [tracking/05_glove_lstm_benchmark.md](tracking/05_glove_lstm_benchmark.md) pour les prérequis, secrets et chemins. Ne jamais placer un jeton dans le notebook ou dans un fichier versionné.
 
-  * on étudie maintenant le contenu lexical de notre corpus. On essaie de répondre à certaines questions telles que : quels sont les mots les plus fréquents dans notre corpus ? Existe-t-il des mots qui deviennent plus fréquent selon le sentiment associé aux tweets ?
-  * en amont, on effectue une normalisation (principalement en remplaçant par des Placeholders) sur certains artifacts parmi ceux que nous avons répertorié précédemment(mentions, hashtags, lien) afin de relever uniquement les mots et expressions décrivant le contenu d'un tweet.
-  * le premier résultat sur les mots les plus fréquents est prévisible : un classement dominé par les placeholders issus de notre traitement et surtout par des mots génériques de la langue généralement appelés "stopwords" (articles, pronoms, conjonctions, etc).
-  * dans un second temps, on filtre ces stopwords. On calcule ensuite une différence de fréquence relative pour chaque mot et par rapport à chaque sentiment. Autrement dit, pour chaque sentiment, on calcule la fréquence d'apparition du mot dans l'ensemble des tweets associé à ce sentiment et on fait ensuite la différence entre les deux fréquences. On obtient alors une valeur qui nous permet de classer l'ensemble des mots de notre corpus pour trouver ceux qui apparaissent plus ou moins souvent d'un sentiment à l'autre.
-  * En allant plus loin, on peut penser que les différences de prévalence que l'on vient de calculer ne permettent pas de trouver les termes dont la fréquence d'apparition varie de manière significative entre les 2 classes de sentiment. On répond à cela en divisant la différence précédente par la valeur absolue maximale entre les deux valeurs de prévalence du terme par rapport à chaque classe de sentiment. En observant les valeurs extrêmes de cette nouvelle mesure, on trouve les mots qui apparaissent en grande majorité, et parfois exclusivement, dans les tweets associés à un unique sentiment.
-  * on réalise une étude similaire sur les expressions (bigrammes et trigrammes) afin de relever les groupes de mots les plus fréquents et leurs comportements selon la classe de sentiment.
-  * Résultats :
+## API de prédiction
 
-    * grâce au calcul de la *"différence de prévalence relative"* pour tous les termes(ou expressions), nous avons pu relever les mots(ou groupe de mots) dont les fréquences d'apparition par rapport aux 2 classes de tweet sont les plus désequilibrées.
-    * en observant ces termes, on observe qu'ils sont souvent des mots portant une intention ou un sentiment très clairement orientées vers une classe(positive ou négative). On peut se demander alors si, en reconnaissant ces termes ou expressions, certains modèles pourront effectuer la prédiction de la classe d'un tweet. Est-ce que cela mènera à des performances améliorées ou est-ce possible d'en arriver à des situations d'overfitting à cause de cela ?
-    * On observe aussi que les valeurs de *différence de prévalence relative* sont souvent plus grandes en valeur absolue. Donc, on pourrait poser l'hypothèse que la prévalence des termes ou expressions négatives dans les tweets négatifs est plus forte que celle des termes et expressions positive dans les tweets positifs. Cela pourrait-il induire de meilleures performance dans la classification pour les individus de la classe négative ?
-    * on confirme l'influence des artifacts, notamment les mentions, dans la classification en sentiment des tweets. Beaucoup de bigrammes ou trigrammes incluant le placeholder *user* se retrouvent dans les expressions ayant les valeurs de *différence de prévalence relative* les plus extrêmes et donc apparaissent très majoritairement dans une classe de sentiment.
+Au démarrage, l'API récupère un run parent MLflow terminé, ses artefacts et son seuil. Définir dans `.env` les paramètres nécessaires : `MLFLOW_TRACKING_URI`, `MLFLOW_EXPERIMENT_ID` et, pour Databricks, `DATABRICKS_HOST` et `DATABRICKS_TOKEN`. Fixer `LIGHT_MODEL_RUN_ID` ou `ADVANCED_MODEL_RUN_ID` permet de sélectionner précisément un run ; sinon le dernier run parent terminé du nom configuré est choisi. Le run doit contenir les artefacts requis par [api/README.md](api/README.md).
 
+Pour un modèle entraîné localement, renseigner l'ID de l'expérience et l'URI SQLite utilisés par le notebook, par exemple `MLFLOW_TRACKING_URI=sqlite:///mlruns/mlflow.db` depuis la racine. Le smoke test de tracking ne remplace pas l'entraînement nécessaire pour créer le modèle.
 
+```powershell
+.\env\Scripts\python.exe -m pip install -r requirements-api.txt
+$env:API_MODEL_MODE = 'light'
+.\env\Scripts\python.exe -m uvicorn app.main:app --app-dir api --reload
+```
 
+Ouvrir `http://127.0.0.1:8000/docs` : `GET /health` indique la version chargée ; `POST /predict` reçoit `{"tweet": "This flight was delayed."}` ; `POST /feedback` enregistre un avis lié au `prediction_id`. Le paramètre `API_MODEL_MODE=advanced` charge DistilBERT et nécessite Torch, Transformers et ses artefacts. La base SQLite est créée au démarrage si nécessaire.
 
+Pour vérifier l'API sans téléchargement de modèle ni accès à Databricks :
 
-##### **Modélisation \& Benchmarking** :
+```powershell
+.\env\Scripts\python.exe -m pytest api/tests
+```
 
+## Déploiement, CI/CD et supervision
 
+L'API est prévue pour Azure App Service. `requirements.txt` pointe vers les dépendances réduites du mode light ; `requirements-api.txt` ajoute celles du mode advanced. Le workflow [api-ci-cd.yml](.github/workflows/api-ci-cd.yml) teste les pull requests et les push sur `main` ; après succès, un push sur `main` ou un déclenchement manuel depuis `main` peut déployer l'API avec une identité Azure fédérée OIDC. La configuration des variables et de l'identité est détaillée dans [api/README.md](api/README.md).
 
-* Dependencies / Setup
-* Data Import
+Si `APPLICATIONINSIGHTS_CONNECTION_STRING` est configurée, chaque feedback avec `is_incorrect=true` émet une trace `incorrect_prediction`, y compris plusieurs feedbacks sur une même prédiction. Une règle Azure Monitor peut compter ces traces et alerter à partir de trois signalements en cinq minutes. Les données transmises incluent le tweet et la prédiction ; l'export est asynchrone et n'est pas une garantie de livraison. Un signalement utilisateur n'est pas une vérité terrain certifiée.
 
-  * with cp1252 encoding as done in the EDA
-  * fixed random seed.
-  * label remapping
-  * balanced sampling of 125\_000 lines
-* Train / Validation / Test Split
+## Préparation de la remise
 
-  * stratified split
-  * rations 0.6 / 0.2 / 0.2
-* Performance Metrics
-
-  * between different epochs of training, for the model to optimize its parameters ---> training loss
-  * during validation, and for comparing different models or different hyperparameter configurations of a same model ---> accuracy, recall\_negative, fbeta\_negative,
-  * for business purposes, to see the impact of each model on the problem we want to solve (badbuzz) --> customized metric : for 1\_000 negative tweets, how much are missed by the model ?
-* Shared Benchmarking Protocol
-
-  * Comparison Scope
-
-    * one same dataset of 125\_000 for all models, with the same fixed train / validation / test split
-    * for each model type, experiments are made to optimize the hyperparameters, the best model configuration is selected using the validation set.
-    * the test set is used at the end to evaluate the selected models
-  * performance measurement / model comparison metrics
-
-    * Primary Metrics : fbeta\_negative (beta=3), badbuzz\_miss\_per\_1000\_negative\_tweets
-    * Secondary Metrics : Accuracy, Precision\_negative, recall\_negative
-    * Additionnal Metrics : training time, inference time
-  * tracking method and protocol
-
-    * framework : MLFlow
-    * method :
-
-      * one experiment for the whole benchmark
-      * one run for each model type and one sub run for each model configuration
-      * for each model type, one run is selected using the specified model selection rule and threshold policies.
-      * each run/sub run must log : model family, model name, preprocessing type and settings, embedding model type and parameters, classifier model type and parameters, Validation Metrics, Test Metrics for the selected runs only, training time, inference time, confusion matrix artifact for selected runs, learning curves for neural networks.
-  * Model Selection Rules
-
-    * during each model hyperparameter optimization, the best model must be chosen.
-    * first we do not consider models that have : less than 60% validation accuracy,
-    * then we rank the models by fbeta\_score
-    * then the badbuzz\_miss\_per\_1000 metric serves as first tie-breaker and accuracy as the second tie breaker
-  * Threshold Policy
-
-    * we chose to tune model thresholds to optimize the selected model's performances
-    * use the default model threshold first
-    * threshold tuning on the validation set
-    * freezing the threshold after the choice is made.
-  * generic experiment process for each model
-
-    * model-specific preprocessing (cleaning, etc)
-    * embedding
-    * training / validation on one baseline model setup
-    * hyperparameter optimization (training + validation on multiple configurations of the model) - with experiment tracking
-    * tracking all metrics, hyperparameters and metadata during the optimization
-    * best model selection by validation metrics using "Model Selection Rules" 
-    * threshold policy implementation.
-    * final reporting includes the chosen model’s validation metrics and one final evaluation on the untouched test set.
-  * reporting format
-
-    * per model section : preprocessing choices, (key) hyperparameters, validation metrics, test metrics and confusion matrix of the selected model, interpretation of the model's performances
-    * final benchmark synthesis : summary dataframe with one row by selected model, columns : model family, metrics.
-* TF-idf + Logistic Regression
-* GloVe + LSTM
-* Word2Vec + GRU
-* BERT + DNN
-* Final Benchmark Comparison
-* Selected Model \& Next Steps
-
+Le dépôt contient les notebooks, l'API et les tests. La présentation de soutenance et ses preuves doivent accompagner la remise. Avant celle-ci, vérifier notamment l'API du modèle avancé sur le cloud, préparer une interface de test **locale** distincte de l'API, documenter les preuves GitHub Actions et Application Insights, et rédiger l'article demandé. La liste détaillée est disponible dans [docs/livrables.md](docs/livrables.md). Les ressources Azure ont un coût potentiel : vérifier le plan et les ressources actives après la démonstration.
