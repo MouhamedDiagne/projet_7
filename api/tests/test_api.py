@@ -13,6 +13,7 @@ from app.database import PredictionDatabase
 from app.main import create_app
 from app.model_store import LoadedRelease
 from app.schemas import FeedbackRequest, PredictionRequest
+from app import telemetry
 
 
 class FakePredictor:
@@ -78,3 +79,46 @@ def test_rejects_invalid_tweet_and_unknown_feedback(tmp_path: Path):
     with pytest.raises(HTTPException) as error:
         endpoint(app, '/feedback')(FeedbackRequest(prediction_id='unknown'), request)
     assert error.value.status_code == 404
+
+
+def test_incorrect_feedback_emits_original_prediction(tmp_path: Path, monkeypatch):
+    """Only a negative report emits the corresponding original prediction fields."""
+    emitted = []
+    monkeypatch.setattr(telemetry, 'emit_incorrect_prediction', emitted.append)
+    app, _ = ready_app(tmp_path)
+    request = SimpleNamespace(app=app)
+    prediction = endpoint(app, '/predict')(PredictionRequest(tweet='Original tweet'), request)
+    response = endpoint(app, '/feedback')(
+        FeedbackRequest(prediction_id=prediction.prediction_id, user_expected_sentiment='negative'), request,
+    )
+    assert emitted == [{
+        'prediction_id': prediction.prediction_id,
+        'feedback_id': response.feedback_id,
+        'tweet': 'Original tweet',
+        'predicted_sentiment': 'positive',
+        'model_mode': 'light',
+        'model_run_id': 'run-123',
+        'user_expected_sentiment': 'negative',
+    }]
+    endpoint(app, '/feedback')(
+        FeedbackRequest(prediction_id=prediction.prediction_id, is_incorrect=False), request,
+    )
+    assert len(emitted) == 1
+    with pytest.raises(HTTPException):
+        endpoint(app, '/feedback')(FeedbackRequest(prediction_id='unknown'), request)
+    assert len(emitted) == 1
+
+
+def test_telemetry_failure_does_not_fail_saved_feedback(tmp_path: Path, monkeypatch):
+    """Exporter errors must not roll back an already accepted user feedback."""
+    def fail(_details):
+        raise RuntimeError('exporter unavailable')
+
+    monkeypatch.setattr(telemetry, 'emit_incorrect_prediction', fail)
+    app, settings = ready_app(tmp_path)
+    request = SimpleNamespace(app=app)
+    prediction = endpoint(app, '/predict')(PredictionRequest(tweet='Original tweet'), request)
+    response = endpoint(app, '/feedback')(FeedbackRequest(prediction_id=prediction.prediction_id), request)
+    import sqlite3
+    with sqlite3.connect(settings.database_path) as connection:
+        assert connection.execute('SELECT count(*) FROM feedback WHERE feedback_id = ?', (response.feedback_id,)).fetchone()[0] == 1

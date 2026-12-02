@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import logging
 from time import perf_counter
 from typing import Callable
 
@@ -12,6 +13,9 @@ from .config import ApiSettings
 from .database import FeedbackNotFoundError, PredictionDatabase
 from .model_store import LoadedRelease, load_release_from_mlflow
 from .schemas import FeedbackRequest, FeedbackResponse, PredictionRequest, PredictionResponse
+from . import telemetry
+
+logger = logging.getLogger(__name__)
 
 
 def create_app(
@@ -26,6 +30,7 @@ def create_app(
     async def lifespan(app: FastAPI):
         """Initialize SQLite before loading the model exactly once per process."""
         database.initialize()
+        telemetry.configure_telemetry()
         app.state.database = database
         app.state.release = release_loader(configured_settings)
         yield
@@ -89,6 +94,23 @@ def create_app(
             )
         except FeedbackNotFoundError as error:
             raise HTTPException(status_code=404, detail='Prediction identifier was not found.') from error
+        if payload.is_incorrect:
+            try:
+                prediction = request.app.state.database.get_prediction_for_feedback(payload.prediction_id)
+                details = {
+                    'prediction_id': payload.prediction_id,
+                    'feedback_id': feedback_id,
+                    'tweet': prediction['tweet'],
+                    'predicted_sentiment': prediction['sentiment'],
+                    'model_mode': prediction['model_mode'],
+                    'model_run_id': prediction['model_run_id'],
+                }
+                if payload.user_expected_sentiment is not None:
+                    details['user_expected_sentiment'] = payload.user_expected_sentiment
+                telemetry.emit_incorrect_prediction(details)
+            except Exception:
+                # The feedback is already committed: telemetry cannot change the response.
+                logger.error('Could not emit incorrect prediction telemetry; feedback was saved.')
         return FeedbackResponse(
             feedback_id=feedback_id,
             prediction_id=payload.prediction_id,

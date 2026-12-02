@@ -34,6 +34,24 @@ Le `requirements.txt` à la racine référence `requirements-api-light.txt`. Il 
 
 Tous les modes requièrent `selected_model` et `decision_threshold.json` dans le run parent. Le mode `advanced` reconstruit le modèle à partir de `transformer_checkpoint.pt`, `transformer_model_config.json`, `transformer_tokenizer/`, `preprocessing_config.json` et `sequence_config.json`. Ces artifacts sont journalisés par la version actuelle du benchmark DistilBERT ; exécuter cette version avant de sélectionner le run avancé de l'API.
 
+## Traces des prédictions signalées
+
+Lorsque `APPLICATIONINSIGHTS_CONNECTION_STRING` est définie, l'API initialise Microsoft OpenTelemetry au démarrage. Après enregistrement d'un feedback avec `is_incorrect=true`, une trace `incorrect_prediction` est envoyée à Application Insights avec `prediction_id`, `feedback_id`, `tweet`, `predicted_sentiment`, `model_mode`, `model_run_id` et, s'il est fourni, `user_expected_sentiment`. Les feedbacks corrects et les identifiants inconnus ne génèrent pas cette trace. Sans chaîne de connexion, la télémétrie reste désactivée et l'API fonctionne localement.
+
+L'export est asynchrone et sans garantie de livraison : une erreur d'initialisation ou d'émission ne remet pas en cause le feedback déjà enregistré dans SQLite. Le compte des traces peut donc différer des feedbacks stockés. La trace contient le texte du tweet : limiter l'accès et adapter la conservation aux données utilisées. Éviter les mécanismes d'échantillonnage qui pourraient éliminer les traces utilisées par l'alerte, et vérifier ce comportement dans l'environnement réel.
+
+Après déploiement, créer une prédiction puis soumettre un feedback incorrect ; dans Application Insights > Journaux, rechercher :
+
+```kusto
+traces
+| where timestamp > ago(1h)
+| where message == 'incorrect_prediction'
+| project timestamp, customDimensions
+| order by timestamp desc
+```
+
+Dans l'espace Log Analytics, les noms équivalents sont `AppTraces`, `TimeGenerated`, `Message` et `Properties`. Les traces peuvent mettre plusieurs minutes à apparaître. Une règle d'alerte doit être configurée séparément après validation de la collecte, du choix de comptage et du destinataire.
+
 ## CI/CD GitHub Actions vers Azure
 
 Le workflow `.github/workflows/api-ci-cd.yml` teste l'API sur les pull requests vers `main`, les push sur `main` et les lancements manuels. Après réussite des tests, seuls les push sur `main` et les lancements manuels depuis `main` déploient le mode light sur `oc-project-7`. Les déploiements sont sérialisés et vérifient `/health` pendant 10 minutes au maximum. Si la variable GitHub Actions `LIGHT_MODEL_RUN_ID` est définie, elle doit correspondre au run chargé ; sinon le contrôle exige seulement un run identifié en mode light. Ce contrôle échoue sans retour arrière automatique.

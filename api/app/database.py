@@ -97,3 +97,15 @@ class PredictionDatabase:
         connection = sqlite3.connect(self.path)
         connection.execute('PRAGMA foreign_keys = ON')
         return connection
+
+    def get_prediction_for_feedback(self, prediction_id: str) -> dict:
+        """Retrieve the original prediction fields needed for feedback telemetry."""
+        with self._connect() as connection:
+            connection.row_factory = sqlite3.Row
+            row = connection.execute(
+                'SELECT tweet, sentiment, model_mode, model_run_id FROM predictions WHERE prediction_id = ?',
+                (prediction_id,),
+            ).fetchone()
+        if row is None:
+            raise FeedbackNotFoundError(prediction_id)
+        return dict(row)
