@@ -26,9 +26,13 @@ pytest api/tests
 
 Les tests injectent un modèle factice : ils vérifient les handlers FastAPI et SQLite sans identifiants Databricks, ni téléchargement de poids. Le smoke test HTTP réel sera exécuté après le premier lancement Uvicorn hors environnement de test isolé.
 
-## Déploiement Azure du mode light
+## Déploiement Azure des modes light et advanced
 
-Le `requirements.txt` à la racine référence `requirements-api-light.txt`. Il contient uniquement les dépendances nécessaires au mode `API_MODEL_MODE=light` et évite donc d'installer Torch et Transformers sur l'App Service F1. Les dépendances complètes, dont le mode DistilBERT, restent dans `requirements-api.txt` pour le développement local et un futur déploiement advanced sur une ressource plus dimensionnée.
+Le `requirements.txt` à la racine regroupe les dépendances de production des deux modes. Il réutilise `requirements-api-light.txt` et ajoute PyTorch et Transformers. L'index officiel des wheels PyTorch CPU est inclus pour l'inférence sur App Service. `requirements-api.txt` reprend ce même environnement et ajoute les outils de test locaux.
+
+Après le déploiement de ces dépendances, le choix du modèle se fait dans les variables d'environnement de la Web App. Définir `API_MODEL_MODE=light` pour TF-IDF + régression logistique ou `API_MODEL_MODE=advanced` pour DistilBERT. `LIGHT_MODEL_RUN_ID` et `ADVANCED_MODEL_RUN_ID` permettent de figer le run de chaque mode. En l'absence d'ID, l'API utilise le dernier run parent terminé du nom correspondant.
+
+Enregistrer le changement de paramètres et redémarrer l'application pour charger le modèle choisi. Vérifier que `GET /health` renvoie le `model_mode` et le `model_run_id` attendus, puis tester `POST /predict`. Le chargement de DistilBERT requiert ses artefacts MLflow et des ressources mémoire adaptées. Son fonctionnement réel sur Azure reste à valider lors de cette bascule.
 
 ## Artifacts attendus
 
@@ -54,7 +58,11 @@ Dans l'espace Log Analytics, les noms équivalents sont `AppTraces`, `TimeGenera
 
 ## CI/CD GitHub Actions vers Azure
 
-Le workflow `.github/workflows/api-ci-cd.yml` teste l'API sur les pull requests vers `main`, les push sur `main` et les lancements manuels. Après réussite des tests, seuls les push sur `main` et les lancements manuels depuis `main` déploient le mode light sur `oc-project-7`. Les déploiements sont sérialisés et vérifient `/health` pendant 10 minutes au maximum. Si la variable GitHub Actions `LIGHT_MODEL_RUN_ID` est définie, elle doit correspondre au run chargé ; sinon le contrôle exige seulement un run identifié en mode light. Ce contrôle échoue sans retour arrière automatique.
+Le workflow `.github/workflows/api-ci-cd.yml` teste l'API sur les pull requests vers `main`, les push sur `main` et les lancements manuels. Il installe les dépendances de production des deux modes et vérifie les imports nécessaires à DistilBERT. Après réussite des tests, les push sur `main` et les lancements manuels depuis `main` déploient l'API sur `oc-project-7`.
+
+Les déploiements sont sérialisés et vérifient `/health` pendant 10 minutes au maximum. Pour ce contrôle, le workflow lit les paramètres `API_MODEL_MODE`, `LIGHT_MODEL_RUN_ID` et `ADVANCED_MODEL_RUN_ID` de la Web App. Il exige le mode configuré dans Azure, avec `light` comme valeur par défaut, ainsi que l'ID du run sélectionné lorsqu'il est renseigné. Chaque lecture Azure se limite à ces trois paramètres.
+
+Les variables GitHub Actions facultatives `LIGHT_MODEL_RUN_ID` et `ADVANCED_MODEL_RUN_ID` servent de valeurs de repli lorsque l'ID correspondant est absent des paramètres Azure. Si aucun ID attendu n'est fourni, le contrôle exige un run identifié dans le mode choisi. Une configuration Azure avec un ID de run a priorité sur la variable GitHub correspondante. Un échec du contrôle fait échouer le job de déploiement.
 
 Le workflow empaquette uniquement `api/app`, `requirements.txt` et `requirements-api-light.txt` ; il ne déploie ni `.env` ni la base SQLite locale. L'App Service doit conserver `SCM_DO_BUILD_DURING_DEPLOYMENT=true`, sa commande de démarrage et ses variables Databricks. Le `DATABRICKS_TOKEN` reste dans Azure et n'est pas nécessaire à GitHub Actions.
 
@@ -65,6 +73,6 @@ Pour autoriser GitHub à déployer, configurer une identité Azure fédérée OI
 - audience : `api://AzureADTokenExchange` ;
 - rôle `Website Contributor` limité à la Web App `oc-project-7`.
 
-Dans GitHub, sous **Settings → Secrets and variables → Actions**, créer les secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` et `AZURE_SUBSCRIPTION_ID` avec les identifiants de cette identité et de la souscription. On peut aussi définir la variable facultative `LIGHT_MODEL_RUN_ID` avec le même run que dans l'App Service pour vérifier la release après déploiement. Ces identifiants OIDC sont distincts du token Databricks.
+Dans GitHub, sous **Settings → Secrets and variables → Actions**, créer les secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` et `AZURE_SUBSCRIPTION_ID` avec les identifiants de cette identité et de la souscription. Les variables de run facultatives décrites ci-dessus permettent aussi de vérifier une release que l'API sélectionne par nom. Ces identifiants OIDC sont distincts du token Databricks.
 
 Le workflow doit être commité et poussé pour s'exécuter. Après le premier déploiement, vérifier les logs GitHub Actions, puis appeler `/predict` et `/feedback` manuellement : les tests isolés et `/health` ne valident pas à eux seuls une prédiction réelle.

@@ -19,9 +19,14 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: requirements-api-light.txt
+          cache-dependency-path: |
+            requirements.txt
+            requirements-api-light.txt
       - name: Install API and test dependencies
-        run: python -m pip install -r requirements-api-light.txt 'pytest>=8,<9'
+        run: python -m pip install -r requirements.txt 'pytest>=8,<9'
+      - name: Verify advanced runtime dependencies
+        run: |
+          python -c "import torch; from transformers import AutoConfig, AutoModel, AutoTokenizer; print(f'Advanced runtime available, PyTorch {torch.__version__}')"
       - name: Run API tests
         run: python -m pytest api/tests
 
@@ -55,8 +60,11 @@ jobs:
           package: deploy-package
       - name: Verify deployed API
         env:
-          EXPECTED_RUN_ID: ${{ vars.LIGHT_MODEL_RUN_ID }}
+          LIGHT_MODEL_RUN_ID: ${{ vars.LIGHT_MODEL_RUN_ID }}
+          ADVANCED_MODEL_RUN_ID: ${{ vars.ADVANCED_MODEL_RUN_ID }}
         run: |
           HOSTNAME=$(az webapp show --resource-group OC_projects --name oc-project-7 --query defaultHostName --output tsv)
           export HEALTH_URL="https://${HOSTNAME}/health"
+          AZURE_MODEL_SETTINGS_JSON=$(az webapp config appsettings list --resource-group OC_projects --name oc-project-7 --query "[?name=='API_MODEL_MODE' || name=='LIGHT_MODEL_RUN_ID' || name=='ADVANCED_MODEL_RUN_ID'].{name:name,value:value}" --output json)
+          export AZURE_MODEL_SETTINGS_JSON
           python .github/scripts/check_api_health.py

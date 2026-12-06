@@ -1,3 +1,6 @@
-# Azure App Service currently serves the lightweight TF-IDF + Logistic Regression release.
-# This intentionally omits the large optional Torch and Transformers dependencies.
+# Production runtime supports both light and advanced inference on Azure App Service.
+# Include the official PyTorch CPU wheel index for the CPU-based API.
+--extra-index-url https://download.pytorch.org/whl/cpu
 -r requirements-api-light.txt
+torch>=2.2,<3
+transformers>=4.40,<6
