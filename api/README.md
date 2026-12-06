@@ -36,7 +36,9 @@ Enregistrer le changement de paramètres et redémarrer l'application pour charg
 
 ## Artifacts attendus
 
-Tous les modes requièrent `selected_model` et `decision_threshold.json` dans le run parent. Le mode `advanced` reconstruit le modèle à partir de `transformer_checkpoint.pt`, `transformer_model_config.json`, `transformer_tokenizer/`, `preprocessing_config.json` et `sequence_config.json`. Ces artifacts sont journalisés par la version actuelle du benchmark DistilBERT ; exécuter cette version avant de sélectionner le run avancé de l'API.
+Le mode `light` charge le pipeline `selected_model`. Le mode `advanced` utilise en priorité `transformer_checkpoint.pt`, avec `transformer_model_config.json` et `inference_contract.json`, pour reconstruire le modèle. Les anciens runs qui ont sauvegardé le modèle PyTorch complet sous `selected_model` restent pris en charge lorsque le checkpoint séparé est absent. `MODEL_ARTIFACT_PATH` permet de personnaliser ce chemin. Le chargement des deux formats s'effectue sur CPU.
+
+Les deux modes utilisent `decision_threshold.json`. Le mode `advanced` requiert aussi `transformer_tokenizer/`, `preprocessing_config.json` et `sequence_config.json` pour reproduire la préparation et l'inférence du benchmark. Le modèle PyTorch complet d'un ancien run est désérialisé avec son module pickle MLflow. Utiliser les artefacts du benchmark de ce projet, provenant du workspace de confiance.
 
 ## Traces des prédictions signalées
 

@@ -177,36 +177,55 @@ def _read_json_artifact(client, run_id: str, artifact_path: str) -> dict:
             ) from error
 
 
+def _load_advanced_model(mlflow, client, run_id: str, settings: ApiSettings):
+    """Load checkpoint weights or the complete PyTorch model saved by earlier runs."""
+    import torch
+    import mlflow.pytorch
+    from transformers import AutoConfig, AutoModel
+
+    artifacts = {artifact.path for artifact in client.list_artifacts(run_id)}
+    if 'transformer_checkpoint.pt' not in artifacts:
+        return mlflow.pytorch.load_model(
+            f'runs:/{run_id}/{settings.model_artifact_path}',
+            map_location='cpu',
+            weights_only=False,
+        )
+
+    model_config_payload = _read_json_artifact(client, run_id, 'transformer_model_config.json')
+    contract = _read_json_artifact(client, run_id, 'inference_contract.json')
+    with tempfile.TemporaryDirectory(prefix='sentiment-api-') as directory:
+        config_path = Path(directory) / 'config.json'
+        config_path.write_text(json.dumps(model_config_payload), encoding='utf-8')
+        model_config = AutoConfig.from_pretrained(directory, local_files_only=True)
+        model = FrozenTransformerClassifier(
+            encoder=AutoModel.from_config(model_config),
+            hidden_size=int(model_config.hidden_size),
+            classifier_hidden_units=int(contract['classifier_hidden_units']),
+            dropout=float(contract['classifier_dropout']),
+        ).module
+        checkpoint_path = client.download_artifacts(run_id, 'transformer_checkpoint.pt', directory)
+        try:
+            checkpoint = torch.load(checkpoint_path, map_location='cpu', weights_only=True)
+        except TypeError:  # Compatibility with older PyTorch installations.
+            checkpoint = torch.load(checkpoint_path, map_location='cpu')
+        model.load_state_dict(checkpoint['state_dict'])
+    return model
+
+
 def _load_advanced_predictor(mlflow, client, run_id: str, settings: ApiSettings) -> TorchTransformerPredictor:
     """Load the logged BERT wrapper with its tokenizer and preprocessing contract."""
     try:
         import torch
-        from transformers import AutoConfig, AutoModel, AutoTokenizer
+        from transformers import AutoTokenizer
     except ImportError as error:
         raise ModelReleaseError('Advanced mode requires torch and transformers from requirements-api.txt.') from error
     try:
-        model_config_payload = _read_json_artifact(client, run_id, 'transformer_model_config.json')
-        contract = _read_json_artifact(client, run_id, 'inference_contract.json')
-        with tempfile.TemporaryDirectory(prefix='sentiment-api-') as directory:
-            config_path = Path(directory) / 'config.json'
-            config_path.write_text(json.dumps(model_config_payload), encoding='utf-8')
-            model_config = AutoConfig.from_pretrained(directory, local_files_only=True)
-            model = FrozenTransformerClassifier(
-                encoder=AutoModel.from_config(model_config),
-                hidden_size=int(model_config.hidden_size),
-                classifier_hidden_units=int(contract['classifier_hidden_units']),
-                dropout=float(contract['classifier_dropout']),
-            ).module
-            checkpoint_path = client.download_artifacts(run_id, 'transformer_checkpoint.pt', directory)
-            try:
-                checkpoint = torch.load(checkpoint_path, map_location='cpu', weights_only=True)
-            except TypeError:  # Compatibility with older PyTorch installations.
-                checkpoint = torch.load(checkpoint_path, map_location='cpu')
-            model.load_state_dict(checkpoint['state_dict'])
+        model = _load_advanced_model(mlflow, client, run_id, settings)
     except Exception as error:
         raise ModelReleaseError(
-            f'Could not reconstruct the advanced model from run {run_id}. '
-            'Run the current DistilBERT benchmark so it logs transformer_checkpoint.pt.'
+            f'Could not load the advanced model from run {run_id}. '
+            f'The run must contain transformer_checkpoint.pt or a complete PyTorch model '
+            f'under {settings.model_artifact_path!r}.'
         ) from error
     preprocessing = PreprocessingConfig.from_mlflow_payload(
         _read_json_artifact(client, run_id, 'preprocessing_config.json')
